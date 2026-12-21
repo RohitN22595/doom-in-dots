@@ -33,7 +33,6 @@ Address options: `?t=4` freezes at that second, `?loop` repeats, `?debug` shows 
 | `template.html` | Page source: shaders, timings (`startOf`), camera path (`PATH`), quote |
 | `bake.py` | Turns the 3D model into dots and writes `index.html` |
 | `model.py` | Small reader for `.glb` files, used by the bake |
-| `media/doom-dots-share.mp4` | 11.6 s vertical video of the animation |
 
 ## Rebuild
 Only needed to change the dots or the page. Needs Python 3 with numpy, scipy and Pillow:
@@ -55,4 +54,4 @@ Record a video: open `index.html?record` (renders fixed 1080×1920 frames; set `
 Unofficial fan project, not affiliated with or endorsed by Marvel. Doctor Doom is a trademark of Marvel.
 
 ## Licence
-Code: [MIT](LICENSE), free for anyone to use, change and share. The 3D model and the dot data made from it (inside `index.html`, and the videos) are under CC BY 4.0: keep the credit to Little Cammie when you reuse them.
+Code: [MIT](LICENSE), free for anyone to use, change and share. The 3D model and the dot data made from it (inside `index.html`) are under CC BY 4.0: keep the credit to Little Cammie when you reuse them.
