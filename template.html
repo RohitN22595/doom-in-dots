@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="description" content="Doctor Doom drawn entirely in glowing dots: the mask, the hood, the armour and the cape assemble in front of you. Hell answers to me, for I am Doom.">
+<title>DOOM, in dots — Hell answers to me</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#000;color:#b5d8c3;font-family:Arial,Helvetica,sans-serif}
+main{position:fixed;inset:0}canvas{display:block;width:100%;height:100%;cursor:grab;touch-action:none}
+nav{position:absolute;left:0;right:0;bottom:max(14px,env(safe-area-inset-bottom));display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:4px 18px;padding:0 12px;font:9px Arial,sans-serif;letter-spacing:2.5px;color:#6f8a7c;pointer-events:none}
+nav span,nav button,nav a{line-height:1;padding:6px 2px}nav button,nav a{pointer-events:auto;border:0;background:none;color:inherit;font:inherit;letter-spacing:inherit;text-decoration:none;cursor:pointer}nav span span{padding:0}
+nav button:hover,nav a:hover,nav button:focus-visible,nav a:focus-visible{color:#ceffe0;outline:none}
+.touch{display:none}@media (hover:none){.mouse{display:none}.touch{display:inline}}
+@media (max-width:480px){nav{font-size:8px;letter-spacing:1.6px;gap:2px 12px}}
+#debug{position:absolute;top:10px;left:10px;margin:0;font:11px/1.6 monospace;color:#a7ffc4;pointer-events:none;background:#000a;padding:6px}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+</style>
+</head>
+<body>
+<main aria-label="Doctor Doom forming from glowing particles">
+<canvas id="scene" width="540" height="960" role="img" aria-label="Doctor Doom's eyes and steel mask form from sparks, then his hood, chest, chain, armour and cape, until the whole figure stands. The words: Hell answers to me, for I am Doom.">Your browser needs HTML canvas support.</canvas>
+<nav>
+  <span><span class="mouse">SCROLL</span><span class="touch">PINCH</span> TO ZOOM</span>
+  <span>DRAG TO TURN</span>
+  <button id="replay" type="button" aria-label="Replay the animation">↻ REPLAY</button>
+  <a href="about.html">ABOUT</a>
+</nav>
+<pre id="debug" hidden></pre>
+<span class="sr-only">Press Space or R, or the replay button, to play again. The animation contains glowing and flickering particles.</span>
+</main>
+<script>
+'use strict';
+(() => {
+  // Every visible dot was sampled from the 3D model by bake.py; this page only moves and lights them.
+  let W=960;const H=960,TAU=Math.PI*2,END=23.5;
+  const canvas=document.getElementById('scene'),ctx=canvas.getContext('2d',{alpha:false});
+  const debug=document.getElementById('debug'),params=new URLSearchParams(location.search);
+  const DEBUG=params.has('debug'),LOOP=params.has('loop'),RECORD=params.has('record');debug.hidden=!DEBUG;
+  const clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
+  const ease=x=>{x=clamp(x);return x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2};
+  let seed=0xD00F2026;
+  function random(){seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t^=t+Math.imul(t^t>>>7,61|t);return((t^t>>>14)>>>0)/4294967296}
+  function decode(text){const s=atob(text),a=new Uint8Array(s.length);for(let i=0;i<s.length;i++)a[i]=s.charCodeAt(i);return a.buffer}
+  // Per dot, 20 bytes: position i16x3, detail normal i8x3, surface normal i8x3,
+  // texture colour u8x3, occlusion, key shadow, kind*16+group, spacing, detail level.
+  // Order: face (eyes, mask, hood) then the rest, each coarse to fine.
+  const STRIDE=20,dotData=decode('__DOTS__'),N=dotData.byteLength/STRIDE,FACE_END=__FACE_END__,MOTES=180;
+  const glCanvas=document.createElement('canvas');
+  const gl=glCanvas.getContext('webgl',{alpha:false,antialias:false,powerPreference:'high-performance'});
+  // Cue sheet, in seconds. Groups: 0 eyes, 1 mask, 2 torso, 3 cape, 4 chain, 5 clasps, 6 hood, 7 arms and armour.
+  const CAMERA=`uniform vec2 uViewport;uniform vec3 uEye,uRight,uUp,uForward;uniform float uFocal,uTime;
+    vec4 view(vec3 p,float bias){
+      vec3 q=p-uEye;float depth=dot(q,uForward),d=max(depth-bias,.01);
+      return vec4(2.0*uFocal*vec2(dot(q,uRight),dot(q,uUp))/uViewport,(d*1.040816-1.224490)*depth/d,depth);}
+    float startOf(float g,vec3 p){
+      if(g<.5)return .2;                                       // his eyes
+      if(g<1.5)return .5+distance(p,vec3(-.08,3.42,1.10))*1.4; // the mask, out from the eyes
+      if(g<2.5)return 3.6+(2.6-p.y)*.35;                       // chest and body, top down
+      if(g<3.5)return 8.6+(3.2-p.y)*.75;                       // the cape
+      if(g<4.5)return 5.1+(p.x+1.2)*.74;                       // the chain, link by link
+      if(g<5.5)return p.x<0.0?4.4:6.4;                         // the shoulder clasps
+      if(g<6.5)return 1.3+(4.4-p.y)*.55;                       // the hood
+      return 3.6+(3.2-p.y)*.35;}`;                             // arms, hands, armour: with the chest
+  // Invisible: this pass only fills the depth buffer so far-side dots stay hidden.
+  const OCCLUDER_V=`attribute vec4 aPosition;varying float vAge;${CAMERA}
+    void main(){vec3 p=aPosition.xyz/4096.0;float g=aPosition.w;
+      vAge=uTime-startOf(g,p)-(g>3.5&&g<4.5?.7:1.25);gl_Position=view(p,0.0);}`;
+  const OCCLUDER_F=`precision mediump float;varying float vAge;
+    void main(){if(vAge<.7*fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*437.58))discard;gl_FragColor=vec4(0.0);}`;
+  const DOT_V=`attribute vec3 aPosition,aDetail,aSurface,aColor;attribute vec4 aBake,aRandom;attribute float aLevel;
+    uniform float uPixel,uFormed,uPulse,uThin;varying vec3 vColor;varying float vRadius;${CAMERA}
+    float ease(float x){x=clamp(x,0.0,1.0);return x<.5?4.0*x*x*x:1.0-pow(2.0-2.0*x,3.0)*.5;}
+    void hide(){gl_Position=vec4(2.0,2.0,2.0,1.0);gl_PointSize=1.0;vColor=vec3(0.0);vRadius=1.0;}
+    void main(){
+      vec4 r=aRandom;float ph=r.w*6.2831853;
+      if(aBake.z>250.0){ // drifting embers around the figure
+        float q=fract(uTime*.05+r.x);vec3 p=vec3(sin(r.y*6.283+uTime*.1)*(2.4+r.z*2.6),-6.6+q*11.5,cos(r.y*6.283+uTime*.1)*(2.4+r.z*1.6));
+        gl_Position=view(p,0.0);vRadius=min((1.0+r.w)*10.0/max(gl_Position.w,2.5),3.5)*uPixel;gl_PointSize=vRadius*2.0+2.0;
+        vColor=mix(vec3(.1,.75,.35),vec3(.6,.9,.7),step(.85,r.w))*(.35+.65*uFormed)*.55*sin(q*3.14159)*uPulse;return;}
+      vec3 home=aPosition/4096.0,p=home;
+      float ao0=aBake.x/255.0,shadow0=aBake.y/255.0,space=aBake.w/255.0*__UNIT__;
+      float kind=floor(aBake.z/16.0),group=aBake.z-kind*16.0;
+      float mask=1.0-step(1.5,group),chain=step(3.5,group)*step(group,4.5);
+      float loose=step(fract(r.x*91.7+r.z*37.3),.03); // only a few waiting dots glow as dust
+      // arrival: dust, a curving path, a small settle
+      float dur=chain>.5?.75+r.y*.3:1.12+r.y*.45,age=uTime-startOf(group,home)-r.x*(chain>.5?.12:.45),u=clamp(age/dur,0.0,1.0),e=ease(u);
+      if(u<1.0){
+        float a=r.z*6.2831853,rad=3.0+r.w*6.0,b=a+1.1+r.y*1.5,drift=uTime*.15+ph;
+        vec3 dust=vec3(cos(a)*rad,-7.0+fract(r.x*7.31+r.y*3.7)*12.0,sin(a)*rad)+vec3(sin(drift),cos(drift*.8),sin(drift*.7))*.22;
+        vec3 ctl=vec3(cos(b)*rad*.8,home.y+1.0+r.x*2.0,sin(b)*rad*.8);
+        float s=(1.0-e)*1.1,cs=cos(s),ss=sin(s);ctl.xz=vec2(ctl.x*cs-ctl.z*ss,ctl.x*ss+ctl.z*cs);
+        p=mix(mix(dust,ctl,e),mix(ctl,home,e),e);
+      }else{float k=age-dur;p=home+aSurface*.045*exp(-k*7.0)*sin(k*23.0);}
+      vec4 q=view(p,.022);if(q.w<.7){hide();return;}
+      vec3 v=normalize(uEye-p),n=normalize(aDetail),g=normalize(aSurface);
+      float facing=dot(g,v),inside=smoothstep(.02,-.12,facing);if(facing<0.0){n=-n;g=-g;facing=-facing;}
+      vec3 L=vec3(-.436,.698,.568),B=normalize(vec3(.62,.39,-.68)),F=normalize(v+uRight*.45+vec3(0.0,.35,0.0));
+      // keep the mask readable in the shade of the hood
+      float ao=mix(mask>.5?mix(.42,1.0,ao0):sqrt(ao0)*.85+.05,1.0,mask*.25),shadow=mix(mask>.5?mix(.25,1.0,shadow0):shadow0,1.0,mask*.35);
+      ao=mix(ao,.16,inside);shadow*=1.0-inside;
+      vec3 albedo=pow(aColor,vec3(2.0));float lum=dot(albedo,vec3(.2126,.7152,.0722));
+      float metal=kind<.5?1.0:0.0;vec3 glint=mix(vec3(.10,.42,.22),vec3(.80,.92,.90),metal);
+      if(kind<.5)albedo=mix(albedo,vec3(lum)*vec3(.92,1.02,1.0),.45)*(mask>.5?1.2+3.6*sqrt(lum):1.3)+(mask>.5?.004:.014);
+      else if(kind<1.5)albedo=mix(albedo,vec3(.16,1.0,.46)*lum*1.2,.45)*2.8+vec3(.001,.010,.005);
+      else if(kind>2.5)albedo=mix(albedo,vec3(lum),.45)*vec3(.80,.68,.58);
+      float key=max(dot(n,L),0.0)*shadow,back=max(dot(n,B),0.0),fill=max(dot(n,F),0.0);
+      float shine=pow(max(dot(n,normalize(L+v)),0.0),mix(22.0,38.0,metal))*(.25+.75*shadow);
+      float shine2=pow(max(dot(n,normalize(F+v)),0.0),26.0)*ao;
+      float rim=pow(1.0-facing,3.0)*(1.0-inside);
+      vec3 c=albedo*(ao*ao*(.20+.10*n.y)+1.25*key+.5*back*ao+.85*fill*fill*ao);
+      c+=glint*(shine*mix(.14,.42,metal)+shine2*mix(.06,.30,metal))*(.25+sqrt(lum))*ao;
+      c+=mix(vec3(.02,.16,.07),vec3(.12,.22,.18),metal)*rim*(.35+.65*max(0.0,dot(g,B)+.35))*uPulse;
+      c+=albedo*uFormed*pow(max(0.0,cos(p.y*1.1+p.x*.5-uTime*1.3)),40.0)*.8*ao; // a slow band of light down the finished armour
+      if(kind>1.5&&kind<2.5)c=mix(pow(aColor,vec3(1.6)),vec3(lum),.55)*vec3(1.0,1.08,1.05)*(1.1+.6*shine); // his own eyes, behind the mask
+      c*=1.0+.14*sin(uTime*1.7+ph*3.0);
+      c=pow(c/(c+.75)*1.5,vec3(.68)); // per-dot tone curve
+      c*=mix(.10,1.0,smoothstep(0.0,.5,facing)); // edge-on dots bunch together: thin them
+      if(group>1.5&&group<2.5)c*=mix(.55,1.0,smoothstep(3.5,5.5,uTime)); // the chest stays dim behind the chain at first
+      float arrival=exp(-pow((age-dur)/.15,2.0));
+      vec3 spark=mix(vec3(.10,.72,.34),vec3(.45,.62,.56),chain>.5||group>4.5&&group<5.5?.95:metal*.6);
+      float early=mix(loose*smoothstep(.1,2.5,uTime)*(.22+.25*pow(.5+.5*sin(uTime*1.4+ph),3.0)),.34,smoothstep(.12,.7,u));
+      c=mix(spark*early,c,smoothstep(.72,1.0,u))+spark*arrival*(chain>.5?.45:.22);
+      c*=smoothstep(-7.1,-6.5,home.y);
+      // level of detail: as many dots as fit at this distance without touching; the face keeps finer dots when far
+      float perUnit=uFocal*uPixel/q.w,gap=(mask>.5?mix(.55,1.5,smoothstep(16.0,8.0,q.w)):1.9)*uThin,reach=space*pow(__RATIO__,__LEVELS__-aLevel*(__LEVELS__+1.0));
+      c*=smoothstep(.80,1.05,reach*perUnit/gap*1.17);
+      if(mask>.5)c*=mix(.3,1.0,smoothstep(16.0,8.0,q.w));
+      float size=max(space*perUnit,gap)*(.40+.14*smoothstep(.1,.8,max(c.r,c.g)));
+      vRadius=max(size,.55)*(1.0+.35*arrival);
+      if(u<1.0)vRadius=mix(min(vRadius,2.2*uPixel),vRadius,smoothstep(.75,1.0,u));
+      if(u<.7)vRadius=max(vRadius,loose*uPixel*(.9+r.y));
+      gl_Position=q;gl_PointSize=vRadius*2.0+2.0;vColor=c;
+      if(max(c.r,max(c.g,c.b))<.006)hide();
+    }`;
+  const DOT_F=`precision mediump float;varying vec3 vColor;varying float vRadius;
+    void main(){float d=length(gl_PointCoord-.5)*(vRadius*2.0+2.0);gl_FragColor=vec4(vColor*clamp(vRadius+.5-d,0.0,1.0),1.0);}`;
+  function program(vs,fs,names){
+    const p=gl.createProgram();
+    for(const [type,source] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]){const s=gl.createShader(type);gl.shaderSource(s,source);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));gl.attachShader(p,s)}
+    names.forEach((name,i)=>gl.bindAttribLocation(p,i,name));gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));
+    const u={};for(let i=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);i--;){const name=gl.getActiveUniform(p,i).name;u[name]=gl.getUniformLocation(p,name)}
+    return{p,u};
+  }
+  const ATTRS=['aPosition','aDetail','aSurface','aColor','aBake','aRandom','aLevel'];
+  let occluder,dots,buffers;
+  const figure={v:new Int16Array(decode('__OCC__')),i:new Uint16Array(decode('__IDX__'))};
+  function setup(){
+    const make=(target,data)=>{const b=gl.createBuffer();gl.bindBuffer(target,b);gl.bufferData(target,data,gl.STATIC_DRAW);return b};
+    occluder=program(OCCLUDER_V,OCCLUDER_F,['aPosition']);
+    dots=program(DOT_V,DOT_F,ATTRS);
+    const all=new Uint8Array((N+MOTES)*STRIDE);all.set(new Uint8Array(dotData));for(let i=N;i<N+MOTES;i++)all[i*STRIDE+17]=255;
+    const rnd=new Float32Array((N+MOTES)*4);for(let i=0;i<rnd.length;i++)rnd[i]=random();
+    buffers={dots:make(gl.ARRAY_BUFFER,all),random:make(gl.ARRAY_BUFFER,rnd),
+      mesh:{v:make(gl.ARRAY_BUFFER,figure.v),i:make(gl.ELEMENT_ARRAY_BUFFER,figure.i),n:figure.i.length}};
+    gl.clearColor(0,0,0,1);gl.blendFunc(gl.ONE,gl.ONE);
+  }
+  if(gl){setup();glCanvas.addEventListener('webglcontextlost',e=>e.preventDefault());glCanvas.addEventListener('webglcontextrestored',setup)}
+  // Each section is sorted coarse to fine: [first, end, finest gap].
+  const SECTIONS=[[0,FACE_END,1.5],[FACE_END,N,1.9]];
+  const reach=new Float32Array(N);{const b=new Uint8Array(dotData);for(let i=0;i<N;i++)reach[i]=b[i*STRIDE+18]/255*__UNIT__*Math.pow(__RATIO__,__LEVELS__-b[i*STRIDE+19]/255*(__LEVELS__+1))}
+  let thin=1; // grows when the machine cannot keep up: fewer, slightly larger dots
+  let aura,vignette,dpr=1,drawn=0;
+  const faceThin=d=>(.55+.95*clamp((16-d)/8))/1.5; // matches the shader: the face thins less when far
+  function drawDots(t,cam,focal,formed,pulse){
+    if(!gl||gl.isContextLost())return;
+    const common=u=>{gl.uniform2f(u.uViewport,W,H);gl.uniform1f(u.uFocal,focal);gl.uniform1f(u.uTime,t);
+      gl.uniform3fv(u.uEye,cam.eye);gl.uniform3fv(u.uRight,cam.right);gl.uniform3fv(u.uUp,cam.up);gl.uniform3fv(u.uForward,cam.forward)};
+    gl.viewport(0,0,glCanvas.width,glCanvas.height);gl.depthMask(true);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.enable(gl.DEPTH_TEST);
+    for(let i=1;i<ATTRS.length;i++)gl.disableVertexAttribArray(i);gl.enableVertexAttribArray(0);
+    gl.useProgram(occluder.p);common(occluder.u);gl.disable(gl.BLEND);gl.colorMask(false,false,false,false);
+    const mesh=buffers.mesh;gl.bindBuffer(gl.ARRAY_BUFFER,mesh.v);gl.vertexAttribPointer(0,4,gl.SHORT,false,8,0);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,mesh.i);gl.drawElements(gl.TRIANGLES,mesh.n,gl.UNSIGNED_SHORT,0);
+    gl.colorMask(true,true,true,true);gl.depthMask(false);gl.enable(gl.BLEND);gl.useProgram(dots.p);common(dots.u);
+    gl.uniform1f(dots.u.uPixel,glCanvas.height/H);gl.uniform1f(dots.u.uFormed,formed);gl.uniform1f(dots.u.uPulse,pulse);
+    for(let i=0;i<ATTRS.length;i++)gl.enableVertexAttribArray(i);gl.bindBuffer(gl.ARRAY_BUFFER,buffers.dots);
+    gl.vertexAttribPointer(0,3,gl.SHORT,false,STRIDE,0);gl.vertexAttribPointer(1,3,gl.BYTE,true,STRIDE,6);gl.vertexAttribPointer(2,3,gl.BYTE,true,STRIDE,9);gl.vertexAttribPointer(3,3,gl.UNSIGNED_BYTE,true,STRIDE,12);gl.vertexAttribPointer(4,4,gl.UNSIGNED_BYTE,false,STRIDE,15);gl.vertexAttribPointer(6,1,gl.UNSIGNED_BYTE,true,STRIDE,19);
+    gl.bindBuffer(gl.ARRAY_BUFFER,buffers.random);gl.vertexAttribPointer(5,4,gl.FLOAT,false,16,0);
+    // draw only down to the finest dot this distance can show
+    gl.uniform1f(dots.u.uThin,thin);drawn=0;
+    const nearest=Math.max(.8,cam.dist<6?cam.dist+cam.z-1.75:cam.dist-2.7),perUnit=focal*glCanvas.height/H/nearest;
+    for(const [first,end,gap] of SECTIONS){
+      const g=first===0&&cam.dist>8?gap*faceThin(cam.dist):gap,least=.80*g*thin/1.17/perUnit;let lo=first,hi=end;
+      while(lo<hi){const mid=lo+hi>>1;if(reach[mid]>=least)lo=mid+1;else hi=mid}
+      if(lo>first){gl.drawArrays(gl.POINTS,first,lo-first);drawn+=lo-first}
+    }
+    gl.drawArrays(gl.POINTS,N,MOTES);
+  }
+  function resize(){
+    const RW=RECORD?1080:window.innerWidth,RH=RECORD?1920:window.innerHeight;   // ?record renders a fixed 1080x1920 frame
+    W=Math.round(H*RW/RH);dpr=RECORD?1:Math.min(2,window.devicePixelRatio||1);
+    canvas.width=glCanvas.width=Math.round(RW*dpr);canvas.height=glCanvas.height=Math.round(RH*dpr);   // real pixels: crisp dots
+    ctx.setTransform(canvas.width/W,0,0,canvas.height/H,0,0);
+    const radius=Math.min(W*.60,H*.53);
+    const g=ctx.createRadialGradient(W/2,H*.46,10,W/2,H*.46,radius);g.addColorStop(0,'#061712');g.addColorStop(.55,'#020a08');g.addColorStop(1,'#000000');aura=g;
+    vignette=ctx.createRadialGradient(W/2,H*.50,radius*.65,W/2,H*.50,Math.max(W,H)*.70);vignette.addColorStop(0,'#00000000');vignette.addColorStop(1,'#000000e0');
+  }
+  window.addEventListener('resize',resize);resize();
+  // Camera path: time, yaw, pitch, look-at x y z, distance. One unbroken curve.
+  const PATH=[
+    [0,    -.06,  .02, -.08,3.30,.85, 3.8],    // his eyes, then the mask
+    [.4,    .00,  .00, -.08,3.36,.90, 3.35],
+    [3.0,   .05, -.06, -.08,3.44,.90, 3.45],
+    [4.0,  -.02, -.06, -.08,3.42,.90, 3.35],
+    [5.4,  -.20,  .04, -.20,1.70,.60, 5.6],    // down to the chest, wide enough to see the arms and hands form
+    [8.1,   .16,  .05, -.02,1.05,.50, 8.6],
+    [10.6, 2.72,  .10,  .00,0.60,.00, 13.0],   // round the back for the cape
+    [12.9, 3.80,  .10,  .00,-.60,.00, 18.0],
+    [17.5, 6.283, .045, .00,-.95,.00, 27.5],   // out to the whole figure, head to feet
+    [22.9, 6.283, .045, .00,-.95,.00, 27.0]];
+  const SLOPES=PATH.map((_,k)=>PATH[0].map((_,c)=>{ // monotone cubic: smooth, never overshoots
+    const d=i=>(PATH[i+1][c]-PATH[i][c])/(PATH[i+1][0]-PATH[i][0]);
+    if(k===0)return d(0);if(k===PATH.length-1)return 0;const a=d(k-1),b=d(k);return a*b<=0?0:2*a*b/(a+b)}));
+  function cameraAt(t){
+    const last=PATH.length-1;t=clamp(t,0,PATH[last][0]);let k=0;while(k<last-1&&t>=PATH[k+1][0])k++;
+    const h=PATH[k+1][0]-PATH[k][0],s=(t-PATH[k][0])/h,s2=s*s,s3=s2*s;
+    let [,yaw,pitch,x,y,z,dist]=PATH[k].map((p,c)=>(2*s3-3*s2+1)*p+(s3-2*s2+s)*h*SLOPES[k][c]+(3*s2-2*s3)*PATH[k+1][c]+(s3-s2)*h*SLOPES[k+1][c]);
+    const tall=(1-clamp((W/H)/.9,.5,1))*clamp((dist-5)/6);dist*=1-tall;y-=tall*1.8; // tall phone screens: come closer on the wide shots so he fills the height, above the quote
+    const closer=clamp((1-view.zoom)/.8);y=y+(2.6-y)*closer*clamp((dist-6)/10)+view.pan; // zooming in from far heads for the chest and face
+    yaw+=view.yaw;dist*=view.zoom;
+    const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
+    return{yaw,dist,z,eye:[x+sy*cp*dist,y+sp*dist,z+cy*cp*dist],right:[cy,0,-sy],up:[-sy*sp,cp,-cy*sp],forward:[-sy*cp,-sp,-cy*cp]};
+  }
+  // scroll / pinch to zoom, drag sideways to turn, drag up/down to look along him, double-click to reset
+  let start=performance.now(),last=start,fps=60,debugTime=0;
+  function replay(){start=performance.now()}
+  document.getElementById('replay').addEventListener('click',replay);
+  window.addEventListener('keydown',e=>{if(e.code==='Space'||e.key.toLowerCase()==='r'){e.preventDefault();if(!e.repeat)replay()}});
+  const view={zoom:1,yaw:0,pan:0},goal={zoom:1,yaw:0,pan:0},pointers=new Map();let pinch=0;
+  canvas.addEventListener('wheel',e=>{e.preventDefault();goal.zoom=clamp(goal.zoom*Math.exp(e.deltaY*.0012),.08,1.5)},{passive:false});
+  canvas.addEventListener('pointerdown',e=>{canvas.setPointerCapture(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY})});
+  canvas.addEventListener('pointermove',e=>{const p=pointers.get(e.pointerId);if(!p)return;
+    if(pointers.size===1){goal.yaw-=(e.clientX-p.x)*.006;goal.pan=clamp(goal.pan+(e.clientY-p.y)*.02*goal.zoom,-6,4)}
+    p.x=e.clientX;p.y=e.clientY;
+    if(pointers.size===2){const [a,b]=[...pointers.values()],d=Math.hypot(a.x-b.x,a.y-b.y);if(pinch)goal.zoom=clamp(goal.zoom*pinch/d,.08,1.5);pinch=d}});
+  const release=e=>{pointers.delete(e.pointerId);pinch=0};
+  canvas.addEventListener('pointerup',release);canvas.addEventListener('pointercancel',release);
+  canvas.addEventListener('dblclick',()=>Object.assign(goal,{zoom:1,yaw:0,pan:0}));
+  const FREEZE=params.has('t')?Number(params.get('t')):null; // ?t=4 holds one moment
+  let slow=0;
+  function render(now){
+    requestAnimationFrame(render);
+    if(!RECORD&&now-last<11.5)return; // about 60-72 frames a second is plenty; spare the battery on fast displays
+    for(const k in view)view[k]+=(goal[k]-view[k])*.12;
+    let t=RECORD?(window.__t??0):FREEZE===null?(now-start)/1000:FREEZE;if(LOOP&&t>=END){start=now;t=0}
+    const dt=now-last;last=now;if(dt>0&&dt<300)fps=fps*.94+(1000/dt)*.06;
+    if(FREEZE===null&&!RECORD&&dt<300){slow=dt>24?slow+dt:Math.max(0,slow-dt*.5);if(slow>350&&thin<1.9){thin*=1.12;slow=0}}
+    const cam=cameraAt(t),formed=ease((t-14.7)/1.8),pulse=.85+.15*Math.sin(TAU*t/3.2);
+    drawDots(t,cam,10*Math.min(W/5.85,H/5.65),formed,pulse);
+    ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;ctx.fillStyle='#000';ctx.fillRect(0,0,W,H);
+    ctx.globalAlpha=.2+.5*ease(t/7);ctx.fillStyle=aura;ctx.fillRect(0,0,W,H);ctx.globalAlpha=1;
+    if(gl){ctx.globalCompositeOperation='lighter';ctx.drawImage(glCanvas,0,0,W,H);ctx.globalCompositeOperation='source-over'}
+    else{ctx.textAlign='center';ctx.fillStyle='#8fae9a';ctx.font='16px Arial';ctx.fillText('This animation needs WebGL. Please enable hardware acceleration.',W/2,H/2)}
+    ctx.fillStyle=vignette;ctx.fillRect(0,0,W,H);
+    // the quote, which steps aside when zoomed in
+    const show=clamp((view.zoom-.55)/.3),q1=ease((t-17.9)/2)*show,q2=ease((t-19.1)/2)*show,big=W<520?20:24;
+    if(q1>.01){ctx.textAlign='center';ctx.fillStyle='#c9ddd0';
+      ctx.globalAlpha=.6*q1;ctx.font='9px Arial';ctx.fillText('H E L L   A N S W E R S   T O   M E ,',W/2,H-112);
+      ctx.globalAlpha=.85*q2;ctx.font=big+'px Georgia';ctx.fillText('F O R   I   A M   D O O M',W/2,H-80)}
+    ctx.globalAlpha=1;
+    if(DEBUG&&now-debugTime>250){debugTime=now;debug.textContent='TIME  '+t.toFixed(2)+' s\nFPS   '+fps.toFixed(1)+'\nDOTS  '+drawn+' / '+N+'\nTHIN  '+thin.toFixed(2)+'\nDPR   '+dpr+'\nYAW   '+(cam.yaw/Math.PI*180).toFixed(0)+'°\nDIST  '+cam.dist.toFixed(2)}
+  }
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+# 3D model: download it yourself from Sketchfab (see README)
+*.glb
+# bake cache and Python
+.bake-cache/
+__pycache__/
+# full-quality video is too big for the repo; the share copy is kept
+media/doom-dots-full-quality.mp4

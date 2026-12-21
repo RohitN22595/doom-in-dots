@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>About · DOOM, in dots</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;background:#000;color:#b9cfc2;font:16px/1.7 Georgia,'Times New Roman',serif}
+body{background:radial-gradient(ellipse at 50% 0,#06170f 0,#000 60%) fixed}
+main{max-width:640px;margin:0 auto;padding:clamp(40px,9vh,96px) 22px 64px}
+h1{font-weight:400;font-size:clamp(28px,6vw,40px);letter-spacing:.35em;margin:0 0 6px;color:#e4f1e8}
+.tag{font:10px Arial,sans-serif;letter-spacing:.4em;color:#6f8a7c;margin:0 0 48px}
+h2{font:11px Arial,sans-serif;letter-spacing:.35em;color:#7fd8a0;margin:44px 0 12px;font-weight:400}
+p,li{color:#b9cfc2}ul{padding-left:18px}li{margin:4px 0}
+a{color:#9ff0bd;text-decoration:none;border-bottom:1px solid #2c5a3f}a:hover{color:#d6ffe4;border-color:#9ff0bd}
+kbd{font:12px monospace;border:1px solid #2c4a39;border-radius:4px;padding:1px 6px;color:#cfe9d8}
+.quote{font-style:italic;color:#dfeee5;border-left:2px solid #2c5a3f;padding-left:16px;margin:28px 0}
+.back{display:inline-block;margin-top:48px;font:10px Arial,sans-serif;letter-spacing:.35em;border:0;color:#6f8a7c}
+.back:hover{color:#ceffe0}
+small{color:#6f8a7c}
+</style>
+</head>
+<body>
+<main>
+  <h1>DOOM</h1>
+  <p class="tag">IN DOTS · AN ASSEMBLY OF LIGHT</p>
+
+  <p>Doctor Doom, drawn entirely with glowing dots. His eyes appear first, then the steel mask and the hood. The chest plate, the chain and his armoured arms form together, the cape gathers behind him, and the camera pulls back until the whole figure stands head to boots.</p>
+  <p class="quote">Hell answers to me, for I am Doom.</p>
+
+  <h2>HOW IT'S MADE</h2>
+  <p>A 3D model of Doom is sampled offline into about a million evenly spaced dots. Each dot keeps the colour of the model's texture at that spot, how much light reaches it, and whether it sits in shadow. The page then moves and lights those dots in WebGL: no images, no video, no libraries. An invisible copy of the body hides the dots on the far side, and the dots thin out as the camera pulls away, so every dot stays crisp at every distance.</p>
+
+  <h2>HOW TO WATCH</h2>
+  <ul>
+    <li>Scroll, or pinch on a phone, to zoom into the mask, the chain or the armour.</li>
+    <li>Drag to turn around him. Double-click to reset the view.</li>
+    <li><kbd>Space</kbd>, <kbd>R</kbd> or the replay button plays it again.</li>
+  </ul>
+
+  <h2>CREDITS</h2>
+  <ul>
+    <li>Dot technique and renderer: based on a friend's dot-renderer, used with permission.</li>
+    <li>3D model: <a href="https://skfb.ly/pPR8V" target="_blank" rel="noopener">"Victor von Doom"</a> by Little Cammie, licensed under <a href="http://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">Creative Commons Attribution 4.0</a>. Sampled into dots and recoloured for this page.</li>
+  </ul>
+  <p><small>An unofficial fan project, not affiliated with or endorsed by Marvel. Doctor Doom is a trademark of Marvel.</small></p>
+
+  <a class="back" href="./">← BACK TO DOOM</a>
+</main>
+</body>
+</html>
